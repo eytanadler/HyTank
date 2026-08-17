@@ -47,15 +47,26 @@ class HydrogenProperties:
 
         # -------------- Train saturated liquid and gas surrogates --------------
         # Use the cached model if it exists
-        if os.path.exists(sat_dump_file):
+        sat_cache_usable = os.path.exists(sat_dump_file)
+        if sat_cache_usable:
             if self._print_output:
                 print("Reading saturated property surrogate models from cache...", end="")
             t_start = time()
-            with open(sat_dump_file, "rb") as f:
-                self.sat_surrogates = pickle.load(f)
-            if self._print_output:
-                print(f"done in {time() - t_start} sec")
-        else:
+            try:
+                with open(sat_dump_file, "rb") as f:
+                    self.sat_surrogates = pickle.load(f)
+            except Exception:
+                # The cache file may have been written by an incompatible scipy
+                # version (e.g. scipy's CubicSpline gained an unpicklable
+                # internal attribute in some releases). Fall back to retraining
+                # rather than crashing on a stale/incompatible cache.
+                sat_cache_usable = False
+                if self._print_output:
+                    print("cache unreadable, retraining...", end="")
+            else:
+                if self._print_output:
+                    print(f"done in {time() - t_start} sec")
+        if not sat_cache_usable:
             if self._print_output:
                 print("Training saturated property surrogate models...", end="")
             t_start = time()
@@ -111,24 +122,41 @@ class HydrogenProperties:
             if self._print_output:
                 print(f"done in {time() - t_start} sec")
 
-            # Dump the surrogate model
+            # Dump the surrogate model. Some scipy versions attach an internal
+            # array-API-namespace reference to CubicSpline objects that isn't
+            # picklable; if that happens, skip caching rather than crash — the
+            # model is still correct, it just retrains on the next run.
             t_start = time()
-            with open(sat_dump_file, "wb") as f:
-                pickle.dump(self.sat_surrogates, f, protocol=pickle.HIGHEST_PROTOCOL)
-            if self._print_output:
-                print(f"    ...cached surrogate models in {time() - t_start} sec")
+            try:
+                with open(sat_dump_file, "wb") as f:
+                    pickle.dump(self.sat_surrogates, f, protocol=pickle.HIGHEST_PROTOCOL)
+            except Exception:
+                if os.path.exists(sat_dump_file):
+                    os.remove(sat_dump_file)
+                if self._print_output:
+                    print("    ...surrogate models are not picklable on this scipy version, skipping cache")
+            else:
+                if self._print_output:
+                    print(f"    ...cached surrogate models in {time() - t_start} sec")
 
         # -------------- Train real gas property surrogates --------------
         # Use the cached model if it exists
-        if os.path.exists(gas_dump_file):
+        gas_cache_usable = os.path.exists(gas_dump_file)
+        if gas_cache_usable:
             if self._print_output:
                 print("Reading real gas property surrogate models from cache...", end="")
             t_start = time()
-            with open(gas_dump_file, "rb") as f:
-                self.gas_surrogates = pickle.load(f)
-            if self._print_output:
-                print(f"done in {time() - t_start} sec")
-        else:
+            try:
+                with open(gas_dump_file, "rb") as f:
+                    self.gas_surrogates = pickle.load(f)
+            except Exception:
+                gas_cache_usable = False
+                if self._print_output:
+                    print("cache unreadable, retraining...", end="")
+            else:
+                if self._print_output:
+                    print(f"done in {time() - t_start} sec")
+        if not gas_cache_usable:
             if self._print_output:
                 print("Training real gas property surrogate models...", end="")
             t_start = time()
@@ -162,12 +190,21 @@ class HydrogenProperties:
             if self._print_output:
                 print(f"done in {time() - t_start} sec")
 
-            # Dump the surrogate model
+            # Dump the surrogate model. See the saturated-surrogate dump above
+            # for why this is wrapped: some scipy versions attach unpicklable
+            # internal state to the interpolators.
             t_start = time()
-            with open(gas_dump_file, "wb") as f:
-                pickle.dump(self.gas_surrogates, f, protocol=pickle.HIGHEST_PROTOCOL)
-            if self._print_output:
-                print(f"    ...cached surrogate models in {time() - t_start} sec")
+            try:
+                with open(gas_dump_file, "wb") as f:
+                    pickle.dump(self.gas_surrogates, f, protocol=pickle.HIGHEST_PROTOCOL)
+            except Exception:
+                if os.path.exists(gas_dump_file):
+                    os.remove(gas_dump_file)
+                if self._print_output:
+                    print("    ...surrogate models are not picklable on this scipy version, skipping cache")
+            else:
+                if self._print_output:
+                    print(f"    ...cached surrogate models in {time() - t_start} sec")
 
         # Step sizes for finite difference
         self.fd_step_P = 1e-1
